@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 const { callToolMock } = vi.hoisted(() => ({ callToolMock: vi.fn() }));
 
 vi.mock("../src/backend.js", () => ({
+  BackendError: class extends Error {},
   getCatalog: async () => ({
     tools: [
       {

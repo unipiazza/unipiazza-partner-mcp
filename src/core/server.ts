@@ -7,7 +7,7 @@ import {
   McpError,
   ErrorCode,
 } from "@modelcontextprotocol/sdk/types.js";
-import { callTool, getCatalog } from "../backend.js";
+import { BackendError, callTool, getCatalog } from "../backend.js";
 import { SERVER_VERSION } from "../version.js";
 
 export type CreateServerOptions = {
@@ -59,9 +59,13 @@ export function createServer({ apiKey, clientName }: CreateServerOptions) {
       );
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error: any) {
-      // Backend messages are meant for the model: scope errors, missing shop_ids
+      const message =
+        error instanceof BackendError && error.status === 401
+          ? "Accesso a Unipiazza revocato o scaduto: scollega e ricollega il connettore."
+          : // Backend messages are meant for the model: scope errors, missing shop_ids
+            error.message;
       return {
-        content: [{ type: "text", text: `Errore ${name}: ${error.message}` }],
+        content: [{ type: "text", text: `Errore ${name}: ${message}` }],
         isError: true,
       };
     }

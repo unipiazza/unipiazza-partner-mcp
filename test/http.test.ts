@@ -4,7 +4,9 @@ import { InvalidGrantError } from "@modelcontextprotocol/sdk/server/auth/errors.
 const {
   initBackendAuthSessionMock,
   pollBackendAuthSessionMock,
+  isApiKeyValidMock,
 } = vi.hoisted(() => ({
+  isApiKeyValidMock: vi.fn(),
   initBackendAuthSessionMock: vi.fn(),
   pollBackendAuthSessionMock: vi.fn(),
 }));
@@ -12,6 +14,7 @@ const {
 vi.mock("../src/backend.js", () => ({
   initBackendAuthSession: initBackendAuthSessionMock,
   pollBackendAuthSession: pollBackendAuthSessionMock,
+  isApiKeyValid: isApiKeyValidMock,
 }));
 
 describe("remote OAuth provider", () => {
@@ -190,6 +193,34 @@ describe("remote OAuth provider", () => {
 
     await expect(provider.verifyAccessToken("unp_legacy_key")).rejects.toThrow(
       "Invalid access token",
+    );
+  });
+
+  it("refreshes only while the partner key is still valid", async () => {
+    const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
+    const { UnipiazzaOAuthProvider } = await import("../src/auth/oauth-provider.ts");
+    const store = new InMemoryOAuthStore();
+    const provider = new UnipiazzaOAuthProvider(store, new URL("https://mcp.example.test"));
+    const refresh = await store.createRefreshToken({
+      clientId: "client-1",
+      scopes: ["mcp"],
+      resource: "https://mcp.example.test/mcp",
+      apiKey: "unp_backend_key",
+    });
+    const client = {
+      client_id: "client-1",
+      redirect_uris: [new URL("https://client.example.test/callback")],
+      token_endpoint_auth_method: "none",
+    };
+
+    isApiKeyValidMock.mockResolvedValue(true);
+    const tokens = await provider.exchangeRefreshToken(client, refresh.token);
+    expect(tokens.access_token).toEqual(expect.any(String));
+    expect(isApiKeyValidMock).toHaveBeenCalledWith("unp_backend_key");
+
+    isApiKeyValidMock.mockResolvedValue(false);
+    await expect(provider.exchangeRefreshToken(client, refresh.token)).rejects.toBeInstanceOf(
+      InvalidGrantError,
     );
   });
 

@@ -33,7 +33,7 @@ Legge clienti, visite e statistiche, campagne e automazioni, premi, Booster, abb
 - Sola lettura: il server non modifica nulla.
 - Ogni richiesta è eseguita dal backend Unipiazza con i permessi dell'account collegato.
 - I risultati vanno all'assistente AI scelto dal partner, che li tratta secondo il contratto tra il partner e quel fornitore. Unipiazza non conserva i risultati: registra solo quale strumento è stato chiamato, quando e da quale account.
-- L'accesso si revoca scollegando il connettore dall'assistente.
+- Ogni collegamento è elencato nel pannello partner (Integrazione API → Collegamenti AI), da cui si revoca all'istante. Un collegamento non usato per 90 giorni scade da solo.
 
 ## Come funziona
 

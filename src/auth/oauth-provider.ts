@@ -11,6 +11,7 @@ import {
 import { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   initBackendAuthSession,
+  isApiKeyValid,
   pollBackendAuthSession,
 } from "../backend.js";
 import {
@@ -146,6 +147,12 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
 
     if (resource?.href && resource.href !== record.resource) {
       throw new InvalidRequestError("resource does not match");
+    }
+
+    // A revoked or expired partner key ends the OAuth grant: the client has to
+    // log in again instead of refreshing into failing tool calls
+    if (!(await isApiKeyValid(record.apiKey))) {
+      throw new InvalidGrantError("Unipiazza access revoked or expired");
     }
 
     const nextScopes = withMcpScope(scopes && scopes.length > 0 ? scopes : record.scopes);

@@ -87,6 +87,20 @@ export async function callTool(
   return body.result;
 }
 
+// False when the backend rejects the partner key (revoked, or expired after
+// 90 days without use). Any other failure counts as valid: a backend hiccup
+// must not log every client out.
+export async function isApiKeyValid(apiKey: string): Promise<boolean> {
+  try {
+    await request("/api/partner/mcp/auth/key", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    return true;
+  } catch (error) {
+    return !(error instanceof BackendError && (error.status === 401 || error.status === 403));
+  }
+}
+
 export type BackendAuthInitResponse = {
   session_id: string;
   auth_url: string;

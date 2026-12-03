@@ -86,7 +86,7 @@ ${promptRows}
 <li>Il server è in sola lettura: non modifica dati del tuo locale.</li>
 <li>Ogni richiesta viene eseguita dal backend Unipiazza con i permessi del tuo account, sui soli locali a cui hai accesso.</li>
 <li>I risultati vengono inviati all'assistente AI che hai collegato e sono trattati da quel fornitore secondo il tuo contratto con lui. Unipiazza non conserva i risultati: registra solo quale strumento è stato chiamato, quando e da quale account.</li>
-<li>Puoi revocare l'accesso scollegando il connettore dal tuo assistente.</li>
+<li>Trovi ogni collegamento nel pannello partner, in Integrazione API → Collegamenti AI, e puoi revocarlo all'istante. Un collegamento non usato per 90 giorni scade da solo.</li>
 </ul>
 
 <h2>Supporto</h2>

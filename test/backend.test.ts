@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BackendError, callTool, clearCatalogCache, getCatalog } from "../src/backend.ts";
+import { BackendError, callTool, clearCatalogCache, getCatalog, isApiKeyValid } from "../src/backend.ts";
 
 const fetchMock = vi.fn();
 
@@ -57,5 +57,20 @@ describe("backend client", () => {
     expect(error).toBeInstanceOf(BackendError);
     expect(error.status).toBe(412);
     expect(error.message).toBe("Specifica shop_ids");
+  });
+
+  it("treats only 401 and 403 as an invalid partner key", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(200, { valid: true }));
+    expect(await isApiKeyValid("unp_key")).toBe(true);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer unp_key");
+
+    fetchMock.mockImplementation(async () => jsonResponse(401, { msg: "Unauthorized" }));
+    expect(await isApiKeyValid("unp_key")).toBe(false);
+
+    fetchMock.mockImplementation(async () => jsonResponse(503, {}));
+    expect(await isApiKeyValid("unp_key")).toBe(true);
+
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    expect(await isApiKeyValid("unp_key")).toBe(true);
   });
 });

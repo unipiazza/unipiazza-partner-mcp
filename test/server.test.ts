@@ -7,7 +7,8 @@ const { getCatalogMock, callToolMock } = vi.hoisted(() => ({
   callToolMock: vi.fn(),
 }));
 
-vi.mock("../src/backend.js", () => ({
+vi.mock("../src/backend.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/backend.ts")>()),
   getCatalog: getCatalogMock,
   callTool: callToolMock,
 }));
@@ -91,6 +92,17 @@ describe("MCP server", () => {
       content: [{ type: "text", text: "Errore get_stats: Specifica shop_ids" }],
       isError: true,
     });
+  });
+
+  it("tells the user to reconnect when the backend rejects the partner key", async () => {
+    const { BackendError } = await import("../src/backend.ts");
+    callToolMock.mockRejectedValue(new BackendError(401, "Unauthorized"));
+    const client = await connect();
+
+    const result: any = await client.callTool({ name: "get_stats", arguments: {} });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("revocato o scaduto");
   });
 
   it("serves the assistant suggestions as prompts", async () => {

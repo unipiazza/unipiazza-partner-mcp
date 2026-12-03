@@ -3,7 +3,9 @@ import { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/aut
 
 const AUTH_REQUEST_TTL_MS = 10 * 60 * 1000;
 const AUTH_CODE_TTL_MS = 2 * 60 * 1000;
-const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Sliding: every refresh renews it, like the 90 days without use after which
+// the backend expires the partner key behind it
+const REFRESH_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 
 export type PendingAuthorizationRequest = {
@@ -28,7 +30,6 @@ export type AuthorizationCodeRecord = {
   resource?: string;
   codeChallenge: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 
@@ -38,7 +39,6 @@ export type AccessTokenRecord = {
   scopes: string[];
   resource?: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 
@@ -48,7 +48,6 @@ export type RefreshTokenRecord = {
   scopes: string[];
   resource?: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 
@@ -77,6 +76,12 @@ export interface OAuthStore {
     input: Omit<RefreshTokenRecord, "token" | "expiresAt">,
   ): Promise<RefreshTokenRecord>;
   getRefreshToken(token: string): Promise<RefreshTokenRecord | undefined>;
+  // Pushes the expiry of a refresh token forward by a full TTL
+  renewRefreshToken(record: RefreshTokenRecord): Promise<RefreshTokenRecord>;
+}
+
+export function renewedRefreshToken(record: RefreshTokenRecord): RefreshTokenRecord {
+  return { ...record, expiresAt: Date.now() + REFRESH_TOKEN_TTL_MS };
 }
 
 function createExpiringMap<T extends { expiresAt: number }>() {
@@ -205,5 +210,11 @@ export class InMemoryOAuthStore implements OAuthStore {
 
   async getRefreshToken(token: string) {
     return this.refreshTokens.get(token);
+  }
+
+  async renewRefreshToken(record: RefreshTokenRecord) {
+    const renewed = renewedRefreshToken(record);
+    this.refreshTokens.set(renewed.token, renewed);
+    return renewed;
   }
 }

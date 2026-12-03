@@ -1,92 +1,30 @@
-# Redis OAuth Persistence
+# Redis per i login OAuth
 
-This project can persist remote OAuth state in Redis without changing local `stdio` behavior.
-
-## App Configuration
-
-Set these variables for the remote MCP server:
+Con `OAUTH_STORE=memory` (default) i login dei client si perdono a ogni riavvio del server e gli utenti devono rifare l'accesso. In produzione usa Redis:
 
 ```dotenv
 OAUTH_STORE=redis
 REDIS_URL=redis://127.0.0.1:6379/0
 OAUTH_REDIS_PREFIX=mcp_oauth
+# Redis su TLS con CA privata
+# REDIS_TLS_CA_FILE=/path/to/redis-ca.pem
+# REDIS_TLS_INSECURE=true   # solo se accettabile: salta la verifica del certificato
 ```
 
-Recommended key usage:
+Chiavi salvate, con la loro durata:
 
-- `mcp_oauth:client:*`
-- `mcp_oauth:pending:*`
-- `mcp_oauth:auth_code:*`
-- `mcp_oauth:access_token:*`
-- `mcp_oauth:refresh_token:*`
+| Chiave | Durata |
+| --- | --- |
+| `mcp_oauth:client:*` (client registrati) | 365 giorni |
+| `mcp_oauth:pending:*` (login in corso) | 10 minuti |
+| `mcp_oauth:auth_code:*` | 2 minuti |
+| `mcp_oauth:access_token:*` | 1 ora |
+| `mcp_oauth:refresh_token:*` | 90 giorni, rinnovati a ogni refresh |
 
-Current TTLs in the app:
+Requisiti minimi:
 
-- pending authorization: 10 minutes
-- authorization code: 2 minutes
-- access token: 1 hour
-- refresh token: 30 days
-- registered OAuth clients: 365 days
+- persistenza attiva (`appendonly yes`), altrimenti un riavvio di Redis disconnette tutti;
+- Redis non esposto pubblicamente;
+- prefisso dedicato (o un DB index dedicato) se l'istanza è condivisa con la cache.
 
-## Minimal Redis Persistence
-
-If your Redis instance is currently used only as cache, you can still use it for OAuth state as long as persistence is enabled at server level.
-
-Minimum practical setup in `redis.conf`:
-
-```conf
-appendonly yes
-appendfsync everysec
-
-save 900 1
-save 300 10
-save 60 10000
-```
-
-What this means:
-
-- `appendonly yes`: enables AOF persistence
-- `appendfsync everysec`: good balance between durability and performance
-- `save ...`: keeps periodic RDB snapshots as an extra recovery layer
-
-## Mixed Usage With Cache
-
-Using the same Redis for cache and OAuth persistence is acceptable for this project.
-
-Recommended guardrails:
-
-- keep a dedicated key prefix such as `mcp_oauth`
-- prefer a dedicated Redis DB index if convenient
-- do not log tokens in plaintext
-- make sure Redis is not publicly exposed
-- if Redis is in Docker, mount a persistent volume
-
-Example Docker volume:
-
-```yaml
-volumes:
-  - /var/lib/redis:/data
-```
-
-And in Redis config:
-
-```conf
-dir /data
-```
-
-## Simple VPS Checklist
-
-1. Enable AOF persistence.
-2. Ensure Redis writes to a persistent disk path.
-3. Restart Redis once to confirm it comes back cleanly.
-4. Set `OAUTH_STORE=redis` and `REDIS_URL` in the MCP server env.
-5. Restart the MCP server.
-6. Authenticate once through the remote OAuth flow.
-7. Restart only the MCP server and verify tokens still work.
-8. Restart Redis during a maintenance window and verify persisted sessions survive.
-
-## Notes
-
-- Local `stdio` mode does not depend on Redis.
-- `npm run setup` remains unchanged and is still only for local `stdio` usage.
-- If Redis is wiped, remote users may need to authenticate again, which is acceptable for a first internal rollout.
+Ogni token contiene la chiave partner a cui corrisponde: trattali come credenziali e non loggarli.

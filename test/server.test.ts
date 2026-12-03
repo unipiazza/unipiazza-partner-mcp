@@ -1,122 +1,129 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { createExecutionContext } from "../src/core/context.ts";
-import { allHandlers, allTools } from "../src/tools/index.ts";
-import {
-  handleCallToolRequest,
-  handleListToolsRequest,
-} from "../src/server.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-const ctx = createExecutionContext({
-  authMode: "local-api-key",
-  requestId: "test-request",
-});
+const { getCatalogMock, callToolMock } = vi.hoisted(() => ({
+  getCatalogMock: vi.fn(),
+  callToolMock: vi.fn(),
+}));
 
-describe("server handlers", () => {
-  afterEach(() => {
-    delete allHandlers.__test_success__;
-    delete allHandlers.__test_failure__;
-    for (let index = allTools.length - 1; index >= 0; index -= 1) {
-      if (
-        allTools[index].name === "__test_success__" ||
-        allTools[index].name === "__test_failure__"
-      ) {
-        allTools.splice(index, 1);
-      }
-    }
-  });
+vi.mock("../src/backend.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/backend.ts")>()),
+  getCatalog: getCatalogMock,
+  callTool: callToolMock,
+}));
 
-  it("returns the registered tool list", async () => {
-    const response = await handleListToolsRequest();
-    expect(response.tools).toBe(allTools);
-  });
-
-  it("reports unknown tools as MCP errors", async () => {
-    const response = await handleCallToolRequest({
-      params: { name: "missing_tool" },
-    });
-
-    expect(response).toEqual({
-      content: [{ type: "text", text: "Unknown tool: missing_tool" }],
-      isError: true,
-    });
-  });
-
-  it("returns successful tool output as text content", async () => {
-    allHandlers.__test_success__ = async () => '{"ok":true}';
-    allTools.push({
-      name: "__test_success__",
-      description: "test tool",
-      inputSchema: {
+const CATALOG = {
+  tools: [
+    {
+      name: "get_stats",
+      title: "Statistiche generali",
+      description: "Statistiche del locale",
+      input_schema: {
         type: "object",
-        properties: {},
+        properties: { shop_ids: { type: "array", items: { type: "string" } } },
+        required: [],
       },
-    });
+      read_only: true,
+    },
+  ],
+  prompts: [
+    {
+      name: "assistant_weekly_performance",
+      title: "Com'è andata questa settimana?",
+      description: "Com'è andata questa settimana?",
+      text: "Analizza l'andamento del mio locale in questa settimana.",
+    },
+  ],
+};
 
-    const response = await handleCallToolRequest({
-      params: { name: "__test_success__", arguments: { any: "value" } },
-    });
+async function connect() {
+  const { createServer } = await import("../src/core/server.ts");
+  const server = createServer({ apiKey: "unp_key" });
+  const client = new Client({ name: "test-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+}
 
-    expect(response).toEqual({
-      content: [{ type: "text", text: '{"ok":true}' }],
-    });
+describe("MCP server", () => {
+  beforeEach(() => {
+    getCatalogMock.mockReset().mockResolvedValue(CATALOG);
+    callToolMock.mockReset();
   });
 
-  it("wraps handler failures in MCP error responses", async () => {
-    allHandlers.__test_failure__ = async () => {
-      throw new Error("boom");
-    };
-    allTools.push({
-      name: "__test_failure__",
-      description: "test tool",
-      inputSchema: {
-        type: "object",
-        properties: {},
-      },
-    });
-
-    const response = await handleCallToolRequest({
-      params: { name: "__test_failure__" },
-    });
-
-    expect(response).toEqual({
-      content: [{ type: "text", text: "Error executing __test_failure__: boom" }],
-      isError: true,
-    });
+  it("sends the server instructions on connect", async () => {
+    const { SERVER_INSTRUCTIONS } = await import("../src/instructions.ts");
+    const client = await connect();
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
   });
 
-  it("reports missing required shop_id before calling the handler", async () => {
-    const response = await handleCallToolRequest(
-      {
-        params: { name: "get_server_status", arguments: {} },
-      },
-      ctx,
-    );
+  it("lists the backend tools with read-only annotations", async () => {
+    const client = await connect();
+    const { tools } = await client.listTools();
 
-    expect(response).toEqual({
-      content: [{ type: "text", text: "Missing required argument 'shop_id'" }],
-      isError: true,
-    });
-  });
-
-  it("rejects unauthorized shop_id values from the execution context", async () => {
-    const response = await handleCallToolRequest(
-      {
-        params: {
-          name: "get_server_status",
-          arguments: { shop_id: "shop-denied" },
+    expect(tools).toEqual([
+      expect.objectContaining({
+        name: "get_stats",
+        title: "Statistiche generali",
+        inputSchema: CATALOG.tools[0].input_schema,
+        annotations: {
+          title: "Statistiche generali",
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
         },
-      },
-      createExecutionContext({
-        authMode: "remote-api-key",
-        requestId: "test-request",
-        authToken: "remote-token",
-        authorizedShopIds: ["shop-allowed"],
       }),
-    );
+    ]);
+  });
 
-    expect(response).toEqual({
-      content: [{ type: "text", text: "Unauthorized shop_id 'shop-denied'" }],
+  it("relays tool calls to the backend with the caller key and client name", async () => {
+    callToolMock.mockResolvedValue({ visits: 12 });
+    const client = await connect();
+
+    const result = await client.callTool({ name: "get_stats", arguments: { shop_ids: ["s1"] } });
+
+    expect(callToolMock).toHaveBeenCalledWith("unp_key", "get_stats", { shop_ids: ["s1"] }, "test-client");
+    expect(result).toEqual({ content: [{ type: "text", text: '{"visits":12}' }] });
+  });
+
+  it("returns backend errors as tool errors the model can read", async () => {
+    callToolMock.mockRejectedValue(new Error("Specifica shop_ids"));
+    const client = await connect();
+
+    const result = await client.callTool({ name: "get_stats", arguments: {} });
+
+    expect(result).toEqual({
+      content: [{ type: "text", text: "Errore get_stats: Specifica shop_ids" }],
       isError: true,
     });
+  });
+
+  it("tells the user to reconnect when the backend rejects the partner key", async () => {
+    const { BackendError } = await import("../src/backend.ts");
+    callToolMock.mockRejectedValue(new BackendError(401, "Unauthorized"));
+    const client = await connect();
+
+    const result: any = await client.callTool({ name: "get_stats", arguments: {} });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("revocato o scaduto");
+  });
+
+  it("serves the assistant suggestions as prompts", async () => {
+    const client = await connect();
+
+    const { prompts } = await client.listPrompts();
+    expect(prompts).toEqual([
+      expect.objectContaining({ name: "assistant_weekly_performance", title: "Com'è andata questa settimana?" }),
+    ]);
+
+    const prompt = await client.getPrompt({ name: "assistant_weekly_performance" });
+    expect(prompt.messages).toEqual([
+      { role: "user", content: { type: "text", text: CATALOG.prompts[0].text } },
+    ]);
+
+    await expect(client.getPrompt({ name: "missing" })).rejects.toThrow(/Prompt non trovato/);
   });
 });

@@ -10,15 +10,34 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
+  BackendError,
   initBackendAuthSession,
+  isApiKeyValid,
   pollBackendAuthSession,
-  resolveAuthorizedShopIds,
-} from "./backend-auth.js";
+} from "../backend.js";
 import {
   AccessTokenRecord,
   OAuthStore,
   RefreshTokenRecord,
 } from "./oauth-store.js";
+
+// Every token grants "mcp", the scope /mcp requires, whatever the client asked:
+// clients may send no scope at all or only offline_access (ChatGPT)
+export const MCP_SCOPE = "mcp";
+
+function withMcpScope(scopes?: string[]) {
+  return [...new Set([MCP_SCOPE, ...(scopes ?? [])])];
+}
+
+// What the authorization page shows as the destination of the data: the host
+// for web redirects (claude.ai, localhost:33418), scheme and host for app
+// schemes (cursor://anysphere.cursor-retrieval)
+export function redirectHostOf(redirectUri: string) {
+  const url = new URL(redirectUri);
+  return url.protocol === "https:" || url.protocol === "http:"
+    ? url.host
+    : `${url.protocol}//${url.host}`;
+}
 
 export class UnipiazzaOAuthProvider implements OAuthServerProvider {
   constructor(
@@ -43,12 +62,17 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       `/oauth/authorize/complete/pending`,
       this.publicBaseUrl,
     );
-    const upstreamAuth = await initBackendAuthSession(returnToUrl.href);
+    const upstreamAuth = await initBackendAuthSession({
+      returnTo: returnToUrl.href,
+      client: client.client_name,
+      redirectHost: redirectHostOf(params.redirectUri),
+      bind: true,
+    });
     const pending = await this.store.createPendingAuthorization({
       clientId: client.client_id,
       redirectUri: params.redirectUri,
       state: params.state,
-      scopes: params.scopes ?? ["mcp"],
+      scopes: withMcpScope(params.scopes),
       resource: params.resource?.href,
       codeChallenge: params.codeChallenge,
       backendSessionId: upstreamAuth.session_id,
@@ -102,14 +126,12 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       scopes: record.scopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
     const refreshToken = await this.store.createRefreshToken({
       clientId: record.clientId,
       scopes: record.scopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
 
     return {
@@ -140,14 +162,21 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       throw new InvalidRequestError("resource does not match");
     }
 
-    const nextScopes = scopes && scopes.length > 0 ? scopes : record.scopes;
+    // A revoked or expired partner key ends the OAuth grant: the client has to
+    // log in again instead of refreshing into failing tool calls
+    if (!(await isApiKeyValid(record.apiKey))) {
+      throw new InvalidGrantError("Unipiazza access revoked or expired");
+    }
+
+    const nextScopes = withMcpScope(scopes && scopes.length > 0 ? scopes : record.scopes);
+    // Sliding expiry: a client in use never has to log in again
+    await this.store.renewRefreshToken(record);
 
     const accessToken = await this.store.createAccessToken({
       clientId: record.clientId,
       scopes: nextScopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
 
     return {
@@ -163,21 +192,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
-    if (token.startsWith("unp_")) {
-      const authorizedShopIds = await resolveAuthorizedShopIds(token);
-      return {
-        token,
-        clientId: "legacy-mcp-api-key",
-        scopes: ["mcp"],
-        expiresAt: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
-        extra: {
-          apiKey: token,
-          authorizedShopIds,
-          authMode: "legacy-api-key",
-        },
-      };
-    }
-
     const accessToken = await this.store.getAccessToken(token);
     if (!accessToken) {
       throw new InvalidTokenError("Invalid access token");
@@ -186,21 +200,31 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
     return this.toAuthInfo(accessToken);
   }
 
-  async completePendingAuthorization(requestId: string) {
+  // Reached through the redirect of the partner app after "Autorizza", with the
+  // completion code the backend gave only to the browser that authorized: the
+  // link alone (session and request id) does not finish the login
+  async completePendingAuthorization(requestId: string, completion?: string) {
     const pending = await this.store.getPendingAuthorization(requestId);
     if (!pending) {
-      return { status: "error" as const, message: "Authorization session expired." };
+      return { status: "error" as const, message: "Sessione di autorizzazione scaduta: riavvia il collegamento dal tuo assistente." };
+    }
+    if (!completion) {
+      return { status: "error" as const, message: "Autorizzazione non completata: conferma dalla pagina Unipiazza." };
     }
 
-    const poll = await pollBackendAuthSession(pending.backendSessionId);
+    let poll;
+    try {
+      poll = await pollBackendAuthSession(pending.backendSessionId, completion);
+    } catch (error) {
+      if (error instanceof BackendError && (error.status === 403 || error.status === 404)) {
+        return { status: "error" as const, message: "Autorizzazione non valida o scaduta: riavvia il collegamento dal tuo assistente." };
+      }
+      throw error;
+    }
     if (poll.status === "pending") {
-      return {
-        status: "pending" as const,
-        authUrl: pending.authUrl,
-      };
+      return { status: "error" as const, message: "Autorizzazione non completata: conferma dalla pagina Unipiazza." };
     }
 
-    const authorizedShopIds = await resolveAuthorizedShopIds(poll.api_key);
     const authCode = await this.store.createAuthorizationCode({
       clientId: pending.clientId,
       redirectUri: pending.redirectUri,
@@ -209,7 +233,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       resource: pending.resource,
       codeChallenge: pending.codeChallenge,
       apiKey: poll.api_key,
-      authorizedShopIds,
     });
     await this.store.consumePendingAuthorization(requestId);
 
@@ -232,11 +255,8 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       scopes: record.scopes,
       expiresAt: Math.floor(record.expiresAt / 1000),
       resource: record.resource ? new URL(record.resource) : undefined,
-      extra: {
-        apiKey: record.apiKey,
-        authorizedShopIds: record.authorizedShopIds,
-        authMode: "oauth-access-token",
-      },
+      // The partner API key the OAuth token stands for, used toward the backend
+      extra: { apiKey: record.apiKey },
     };
   }
 }

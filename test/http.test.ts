@@ -4,24 +4,20 @@ import { InvalidGrantError } from "@modelcontextprotocol/sdk/server/auth/errors.
 const {
   initBackendAuthSessionMock,
   pollBackendAuthSessionMock,
-  resolveAuthorizedShopIdsMock,
 } = vi.hoisted(() => ({
   initBackendAuthSessionMock: vi.fn(),
   pollBackendAuthSessionMock: vi.fn(),
-  resolveAuthorizedShopIdsMock: vi.fn(),
 }));
 
-vi.mock("../src/auth/backend-auth.js", () => ({
+vi.mock("../src/backend.js", () => ({
   initBackendAuthSession: initBackendAuthSessionMock,
   pollBackendAuthSession: pollBackendAuthSessionMock,
-  resolveAuthorizedShopIds: resolveAuthorizedShopIdsMock,
 }));
 
 describe("remote OAuth provider", () => {
   beforeEach(() => {
     initBackendAuthSessionMock.mockReset();
     pollBackendAuthSessionMock.mockReset();
-    resolveAuthorizedShopIdsMock.mockReset();
   });
 
   it("redirects authorize requests to the Unipiazza auth flow with a return_to URL", async () => {
@@ -76,7 +72,6 @@ describe("remote OAuth provider", () => {
       status: "complete",
       api_key: "unp_backend_key",
     });
-    resolveAuthorizedShopIdsMock.mockResolvedValue(["shop-1", "shop-2"]);
 
     const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
     const { UnipiazzaOAuthProvider } = await import(
@@ -126,7 +121,6 @@ describe("remote OAuth provider", () => {
       resource: "https://mcp.example.test/mcp",
       codeChallenge: "challenge",
       apiKey: "unp_backend_key",
-      authorizedShopIds: ["shop-1"],
     });
 
     const tokens = await provider.exchangeAuthorizationCode(
@@ -148,16 +142,10 @@ describe("remote OAuth provider", () => {
 
     expect(authInfo.clientId).toBe("client-1");
     expect(authInfo.scopes).toEqual(["mcp"]);
-    expect(authInfo.extra).toMatchObject({
-      apiKey: "unp_backend_key",
-      authorizedShopIds: ["shop-1"],
-      authMode: "oauth-access-token",
-    });
+    expect(authInfo.extra).toEqual({ apiKey: "unp_backend_key" });
   });
 
-  it("still accepts legacy MCP api keys for remote bearer auth", async () => {
-    resolveAuthorizedShopIdsMock.mockResolvedValue(["shop-legacy"]);
-
+  it("rejects raw partner API keys as bearer tokens", async () => {
     const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
     const { UnipiazzaOAuthProvider } = await import(
       "../src/auth/oauth-provider.ts"
@@ -168,13 +156,9 @@ describe("remote OAuth provider", () => {
       new URL("https://mcp.example.test"),
     );
 
-    const authInfo = await provider.verifyAccessToken("unp_legacy_key");
-
-    expect(authInfo.extra).toMatchObject({
-      apiKey: "unp_legacy_key",
-      authorizedShopIds: ["shop-legacy"],
-      authMode: "legacy-api-key",
-    });
+    await expect(provider.verifyAccessToken("unp_legacy_key")).rejects.toThrow(
+      "Invalid access token",
+    );
   });
 
   it("returns invalid_grant semantics for unknown refresh tokens", async () => {

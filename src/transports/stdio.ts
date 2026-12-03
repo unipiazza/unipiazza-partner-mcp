@@ -1,18 +1,13 @@
-import { randomUUID } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createExecutionContext } from "../core/context.js";
 import { createServer } from "../core/server.js";
 
 export async function startStdioServer() {
-  const transport = new StdioServerTransport();
-  const server = createServer({
-    getExecutionContext: () =>
-      createExecutionContext({
-        authMode: "local-api-key",
-        requestId: randomUUID(),
-      }),
-  });
+  const apiKey = process.env.PARTNER_API_KEY;
+  if (!apiKey) {
+    throw new Error("PARTNER_API_KEY is not set: run `npm run setup` first.");
+  }
 
-  await server.connect(transport);
-  console.error("Unipiazza Partner MCP Server started over stdio");
+  const server = createServer({ apiKey });
+  await server.connect(new StdioServerTransport());
+  console.error("Unipiazza MCP server started over stdio");
 }

@@ -20,7 +20,8 @@ function keyFor(kind: string, id: string) {
   return `${KEY_PREFIX}:${kind}:${id}`;
 }
 
-type RedisConnection = ReturnType<typeof createClient>;
+// node-redis 6 infers a narrower RESP 3 client type than ReturnType<createClient>
+type RedisConnection = Pick<ReturnType<typeof createClient>, "get" | "set" | "del">;
 
 async function readJson<T>(
   client: RedisConnection,

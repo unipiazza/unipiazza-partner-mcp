@@ -12,8 +12,7 @@ import { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/aut
 import {
   initBackendAuthSession,
   pollBackendAuthSession,
-  resolveAuthorizedShopIds,
-} from "./backend-auth.js";
+} from "../backend.js";
 import {
   AccessTokenRecord,
   OAuthStore,
@@ -102,14 +101,12 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       scopes: record.scopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
     const refreshToken = await this.store.createRefreshToken({
       clientId: record.clientId,
       scopes: record.scopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
 
     return {
@@ -147,7 +144,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       scopes: nextScopes,
       resource: record.resource,
       apiKey: record.apiKey,
-      authorizedShopIds: record.authorizedShopIds,
     });
 
     return {
@@ -163,21 +159,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
-    if (token.startsWith("unp_")) {
-      const authorizedShopIds = await resolveAuthorizedShopIds(token);
-      return {
-        token,
-        clientId: "legacy-mcp-api-key",
-        scopes: ["mcp"],
-        expiresAt: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
-        extra: {
-          apiKey: token,
-          authorizedShopIds,
-          authMode: "legacy-api-key",
-        },
-      };
-    }
-
     const accessToken = await this.store.getAccessToken(token);
     if (!accessToken) {
       throw new InvalidTokenError("Invalid access token");
@@ -200,7 +181,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       };
     }
 
-    const authorizedShopIds = await resolveAuthorizedShopIds(poll.api_key);
     const authCode = await this.store.createAuthorizationCode({
       clientId: pending.clientId,
       redirectUri: pending.redirectUri,
@@ -209,7 +189,6 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       resource: pending.resource,
       codeChallenge: pending.codeChallenge,
       apiKey: poll.api_key,
-      authorizedShopIds,
     });
     await this.store.consumePendingAuthorization(requestId);
 
@@ -232,11 +211,8 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       scopes: record.scopes,
       expiresAt: Math.floor(record.expiresAt / 1000),
       resource: record.resource ? new URL(record.resource) : undefined,
-      extra: {
-        apiKey: record.apiKey,
-        authorizedShopIds: record.authorizedShopIds,
-        authMode: "oauth-access-token",
-      },
+      // The partner API key the OAuth token stands for, used toward the backend
+      extra: { apiKey: record.apiKey },
     };
   }
 }

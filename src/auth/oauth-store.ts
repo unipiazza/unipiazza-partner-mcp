@@ -28,7 +28,6 @@ export type AuthorizationCodeRecord = {
   resource?: string;
   codeChallenge: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 
@@ -38,7 +37,6 @@ export type AccessTokenRecord = {
   scopes: string[];
   resource?: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 
@@ -48,7 +46,6 @@ export type RefreshTokenRecord = {
   scopes: string[];
   resource?: string;
   apiKey: string;
-  authorizedShopIds: string[];
   expiresAt: number;
 };
 

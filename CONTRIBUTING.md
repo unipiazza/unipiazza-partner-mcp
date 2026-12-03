@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in contributing to `unipiazza-mcp`.
+Thanks for your interest in contributing to `unipiazza-partner-mcp`.
 
 We welcome:
 
@@ -19,6 +19,7 @@ If you want to discuss a change before opening a pull request, contact `dev@unip
 
 ## Development notes
 
+- Tools and prompts live in the Unipiazza backend, not here: this repo is the OAuth and MCP gateway.
 - Edit source files in `src/`, not generated files in `build/`.
 - Run `npm test` and `npm run build` before submitting a pull request.
 - Keep changes small and easy to review when possible.

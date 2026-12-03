@@ -1,18 +1,15 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import {
   getOAuthProtectedResourceMetadataUrl,
   mcpAuthRouter,
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
-import { createExecutionContext } from "../core/context.js";
 import { createServer as createMcpServer } from "../core/server.js";
 import { UnipiazzaOAuthProvider } from "../auth/oauth-provider.js";
 import { getOAuthStore } from "../auth/store-factory.js";
-import { ToolExecutionContext } from "../core/context.js";
+import { renderHomePage, ROBOTS_TXT } from "../pages.js";
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || "127.0.0.1";
@@ -27,22 +24,15 @@ const DEFAULT_ALLOWED_HOSTS = [
   "127.0.0.1",
   "[::1]",
 ];
-const ALLOWED_HOSTS = (
-  process.env.ALLOWED_HOSTS
-    ? process.env.ALLOWED_HOSTS.split(",").map((value) => value.trim()).filter(Boolean)
-    : DEFAULT_ALLOWED_HOSTS
-).filter((value, index, values) => values.indexOf(value) === index);
+const ALLOWED_HOSTS = [
+  ...new Set(
+    process.env.ALLOWED_HOSTS
+      ? process.env.ALLOWED_HOSTS.split(",").map((value) => value.trim()).filter(Boolean)
+      : DEFAULT_ALLOWED_HOSTS,
+  ),
+];
 
 let oauthProviderPromise: Promise<UnipiazzaOAuthProvider> | undefined;
-
-type SessionState = {
-  server: ReturnType<typeof createMcpServer>;
-  transport: StreamableHTTPServerTransport;
-  setExecutionContext: (context: ToolExecutionContext) => void;
-  authInfo?: any;
-};
-
-const httpSessions = new Map<string, SessionState>();
 
 async function getOAuthProvider() {
   if (!oauthProviderPromise) {
@@ -54,33 +44,30 @@ async function getOAuthProvider() {
   return oauthProviderPromise;
 }
 
-function writeJsonError(
-  res: { status: (statusCode: number) => { json: (body: unknown) => void } },
-  statusCode: number,
-  message: string,
-) {
+function writeJsonError(res: any, statusCode: number, message: string) {
   res.status(statusCode).json({
     jsonrpc: "2.0",
-    error: {
-      code: statusCode === 400 ? -32700 : -32603,
-      message,
-    },
+    error: { code: -32000, message },
     id: null,
   });
+}
+
+function logError(message: string, error: any) {
+  console.error(JSON.stringify({ level: "error", message, error: error?.message }));
 }
 
 function renderPendingCompletionPage(requestId: string) {
   const completionUrl = `/oauth/authorize/complete/${requestId}`;
 
   return `<!doctype html>
-<html lang="en">
+<html lang="it">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Completing authorization</title>
+    <title>Autorizzazione in corso</title>
   </head>
   <body>
-    <p>Completing authorization…</p>
+    <p>Autorizzazione in corso…</p>
     <script>
       window.setTimeout(function () {
         window.location.replace(${JSON.stringify(completionUrl)});
@@ -105,226 +92,34 @@ async function requireRemoteBearerAuth(req: any, res: any, next: any) {
   }
 }
 
-async function requireRemoteSessionOrBearerAuth(req: any, res: any, next: any) {
-  const sessionId = req.headers["mcp-session-id"];
-  if (typeof sessionId === "string") {
-    const sessionState = httpSessions.get(sessionId);
-    if (sessionState?.authInfo) {
-      req.auth = sessionState.authInfo;
-      return next();
-    }
+// Stateless Streamable HTTP: every POST gets its own server and transport, so
+// nothing is lost on restart and no session id is issued or checked. The tools
+// need no server-to-client stream, hence plain JSON responses.
+async function handleMcpPost(req: any, res: any) {
+  const apiKey = req.auth?.extra?.apiKey;
+  if (typeof apiKey !== "string") {
+    writeJsonError(res, 401, "Unauthorized");
+    return;
   }
-
-  return requireRemoteBearerAuth(req, res, next);
-}
-
-function buildExecutionContext(req: any, requestId: string): ToolExecutionContext {
-  const authInfo = req.auth;
-  const apiKeyFromAuthInfo =
-    typeof authInfo?.extra?.apiKey === "string" ? authInfo.extra.apiKey : undefined;
-  const authorizedShopIds = Array.isArray(authInfo?.extra?.authorizedShopIds)
-    ? authInfo.extra.authorizedShopIds.filter(
-        (shopId: unknown): shopId is string => typeof shopId === "string",
-      )
-    : undefined;
-  const authMode =
-    authInfo?.extra?.authMode === "legacy-api-key"
-      ? "remote-api-key"
-      : "remote-api-key";
-
-  const logger = {
-    info: (message: string, meta?: Record<string, unknown>) => {
-      console.error(
-        JSON.stringify({
-          level: "info",
-          transport: "http",
-          requestId,
-          message,
-          ...(meta ?? {}),
-        }),
-      );
-    },
-    error: (message: string, meta?: Record<string, unknown>) => {
-      console.error(
-        JSON.stringify({
-          level: "error",
-          transport: "http",
-          requestId,
-          message,
-          ...(meta ?? {}),
-        }),
-      );
-    },
-  };
-
-  return createExecutionContext({
-    authMode,
-    authToken: apiKeyFromAuthInfo,
-    requestId,
-    logger,
-    authorizedShopIds,
-  });
-}
-
-function createSessionState() {
-  let currentExecutionContext: ToolExecutionContext;
 
   const server = createMcpServer({
-    getExecutionContext: () => currentExecutionContext,
+    apiKey,
+    clientName: String(req.headers["user-agent"] || "").slice(0, 80) || undefined,
   });
   const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => randomUUID(),
-    onsessioninitialized: (sessionId) => {
-      httpSessions.set(sessionId, sessionState);
-    },
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
   });
-
-  const sessionState: SessionState = {
-    server,
-    transport,
-    setExecutionContext: (context) => {
-      currentExecutionContext = context;
-    },
-    authInfo: undefined,
-  };
-
-  transport.onclose = () => {
-    const sessionId = transport.sessionId;
-    if (sessionId) {
-      httpSessions.delete(sessionId);
-    }
+  res.on("close", () => {
+    void transport.close();
     void server.close();
-  };
-
-  return sessionState;
-}
-
-async function getOrCreateSessionState(req: any, res: any) {
-  const sessionId = req.headers["mcp-session-id"];
-
-  if (typeof sessionId === "string" && httpSessions.has(sessionId)) {
-    return httpSessions.get(sessionId)!;
-  }
-
-  if (!sessionId && isInitializeRequest(req.body)) {
-    const sessionState = createSessionState();
-    await sessionState.server.connect(sessionState.transport);
-    return sessionState;
-  }
-
-  res.status(400).json({
-    jsonrpc: "2.0",
-    error: {
-      code: -32000,
-      message: "Bad Request: No valid session ID provided",
-    },
-    id: null,
   });
 
-  return undefined;
-}
-
-function getExistingSessionState(req: any, res: any) {
-  const sessionId = req.headers["mcp-session-id"];
-  if (typeof sessionId === "string" && httpSessions.has(sessionId)) {
-    return httpSessions.get(sessionId)!;
-  }
-
-  res.status(400).send("Invalid or missing session ID");
-  return undefined;
-}
-
-async function handleMcpPost(req: any, res: any) {
-  const sessionState = await getOrCreateSessionState(req, res);
-  if (!sessionState) {
-    return;
-  }
-
-  const requestId = randomUUID();
-  if (req.auth) {
-    sessionState.authInfo = req.auth;
-  }
-  sessionState.setExecutionContext(buildExecutionContext(req, requestId));
-
   try {
-    await sessionState.transport.handleRequest(req, res, req.body);
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
   } catch (error: any) {
-    console.error(
-      JSON.stringify({
-        level: "error",
-        transport: "http",
-        requestId,
-        message: "http_request_failed",
-        error: error.message,
-      }),
-    );
-
-    if (!res.headersSent) {
-      writeJsonError(res, 500, "Internal server error");
-    }
-  }
-}
-
-async function handleMcpGet(req: any, res: any) {
-  const sessionState = getExistingSessionState(req, res);
-  if (!sessionState) {
-    return;
-  }
-
-  const requestId = randomUUID();
-  if (req.auth) {
-    sessionState.authInfo = req.auth;
-  } else if (sessionState.authInfo) {
-    req.auth = sessionState.authInfo;
-  }
-  sessionState.setExecutionContext(buildExecutionContext(req, requestId));
-
-  try {
-    await sessionState.transport.handleRequest(req, res);
-  } catch (error: any) {
-    console.error(
-      JSON.stringify({
-        level: "error",
-        transport: "http",
-        requestId,
-        message: "http_request_failed",
-        error: error.message,
-      }),
-    );
-
-    if (!res.headersSent) {
-      writeJsonError(res, 500, "Internal server error");
-    }
-  }
-}
-
-async function handleMcpDelete(req: any, res: any) {
-  const sessionState = getExistingSessionState(req, res);
-  if (!sessionState) {
-    return;
-  }
-
-  const requestId = randomUUID();
-  if (req.auth) {
-    sessionState.authInfo = req.auth;
-  } else if (sessionState.authInfo) {
-    req.auth = sessionState.authInfo;
-  }
-  sessionState.setExecutionContext(buildExecutionContext(req, requestId));
-
-  try {
-    await sessionState.transport.handleRequest(req, res);
-  } catch (error: any) {
-    console.error(
-      JSON.stringify({
-        level: "error",
-        transport: "http",
-        requestId,
-        message: "http_request_failed",
-        error: error.message,
-      }),
-    );
-
+    logError("http_request_failed", error);
     if (!res.headersSent) {
       writeJsonError(res, 500, "Internal server error");
     }
@@ -350,25 +145,20 @@ export function createRemoteHttpApp() {
   }
 
   app.get("/health", (_req: any, res: any) => {
-    res.status(200).json({
-      ok: true,
-      transport: "http",
-    });
+    res.status(200).json({ ok: true, transport: "http" });
   });
 
-  app.get("/oauth/authorize/status/:requestId", async (req: any, res: any) => {
+  app.get("/", async (_req: any, res: any) => {
     try {
-      const oauthProvider = await getOAuthProvider();
-      const result = await oauthProvider.completePendingAuthorization(
-        req.params.requestId,
-      );
-      res.status(result.status === "error" ? 400 : 200).json(result);
+      res.status(200).type("html").send(await renderHomePage(PUBLIC_BASE_URL));
     } catch (error: any) {
-      res.status(500).json({
-        status: "error",
-        message: error.message,
-      });
+      logError("home_page_failed", error);
+      res.status(503).type("text").send("Catalogo non disponibile, riprova tra poco.");
     }
+  });
+
+  app.get("/robots.txt", (_req: any, res: any) => {
+    res.status(200).type("text").send(ROBOTS_TXT);
   });
 
   app.get("/oauth/authorize/complete/:requestId", async (req: any, res: any) => {
@@ -384,16 +174,14 @@ export function createRemoteHttpApp() {
       }
 
       if (result.status === "pending") {
-        res
-          .status(200)
-          .setHeader("Content-Type", "text/html; charset=utf-8");
-        res.end(renderPendingCompletionPage(req.params.requestId));
+        res.status(200).type("html").send(renderPendingCompletionPage(req.params.requestId));
         return;
       }
 
       res.status(400).send(result.message);
     } catch (error: any) {
-      res.status(500).send(error.message);
+      logError("oauth_completion_failed", error);
+      res.status(500).send("Errore durante l'autorizzazione.");
     }
   });
 
@@ -405,7 +193,7 @@ export function createRemoteHttpApp() {
         issuerUrl: new URL(PUBLIC_BASE_URL),
         baseUrl: new URL(PUBLIC_BASE_URL),
         resourceServerUrl: RESOURCE_SERVER_URL,
-        resourceName: "Unipiazza MCP",
+        resourceName: "Unipiazza",
         scopesSupported: [REMOTE_MCP_SCOPE],
         serviceDocumentationUrl: new URL(PUBLIC_BASE_URL),
       })(req, res, next);
@@ -414,18 +202,16 @@ export function createRemoteHttpApp() {
     }
   });
 
-  app.get("/mcp", requireRemoteSessionOrBearerAuth, handleMcpGet);
-  app.post("/mcp", requireRemoteSessionOrBearerAuth, handleMcpPost);
-  app.delete("/mcp", requireRemoteSessionOrBearerAuth, handleMcpDelete);
+  app.post("/mcp", requireRemoteBearerAuth, handleMcpPost);
 
+  // No sessions: no server-initiated stream (GET) and nothing to terminate (DELETE)
   app.all("/mcp", (_req: any, res: any) => {
+    res.setHeader("Allow", "POST");
     writeJsonError(res, 405, "Method not allowed.");
   });
 
   app.use((_req: any, res: any) => {
-    res.status(404).json({
-      error: "Not found",
-    });
+    res.status(404).json({ error: "Not found" });
   });
 
   return app;
@@ -443,7 +229,5 @@ export async function startRemoteHttpServer() {
     server.listen(PORT, HOST, () => resolve());
   });
 
-  console.error(
-    `Unipiazza Partner MCP Server listening over HTTP on ${PUBLIC_BASE_URL}`,
-  );
+  console.error(`Unipiazza MCP server listening over HTTP on ${PUBLIC_BASE_URL}`);
 }

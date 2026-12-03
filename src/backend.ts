@@ -1,6 +1,8 @@
 // Client of the Unipiazza backend: the tool and prompt catalog and the tool
 // execution both live there (/api/partner/mcp/tools), this server only relays.
 
+import { warnOnMissingTools } from "./instructions.js";
+
 const API_BASE_URL = process.env.API_BASE_URL || "https://api.unipiazza.it";
 const CATALOG_TTL_MS = 5 * 60 * 1000;
 
@@ -59,6 +61,7 @@ export async function getCatalog(): Promise<Catalog> {
   }
 
   const value = await request<Catalog>("/api/partner/mcp/tools");
+  warnOnMissingTools(value.tools.map((tool) => tool.name));
   cachedCatalog = { value, expiresAt: Date.now() + CATALOG_TTL_MS };
   return value;
 }

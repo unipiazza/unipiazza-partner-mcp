@@ -10,6 +10,7 @@ A thin MCP gateway. Tools, prompts and access rules live in the backend (`unipia
 - `src/transports/stdio.ts`: stdio mode with `PARTNER_API_KEY`.
 - `src/auth/`: OAuth provider (maps OAuth tokens to the partner API key) and token stores (memory, Redis).
 - `src/pages.ts`: public home page rendered from the live catalog.
+- `src/instructions.ts`: server instructions sent to clients on connect, the only domain text kept here (it is MCP specific). It names backend tools: keep `REFERENCED_TOOLS` in sync, the gateway logs `server_instructions_reference_missing_tools` when the catalog lost one. Essentials in the first 512 characters, at most 4096.
 - `src/setup.ts`: obtains `PARTNER_API_KEY` for stdio mode.
 - `test/`: Vitest. `build/` is generated: edit `src/`, then rebuild.
 

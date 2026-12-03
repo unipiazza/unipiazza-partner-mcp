@@ -52,6 +52,12 @@ describe("MCP server", () => {
     callToolMock.mockReset();
   });
 
+  it("sends the server instructions on connect", async () => {
+    const { SERVER_INSTRUCTIONS } = await import("../src/instructions.ts");
+    const client = await connect();
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+  });
+
   it("lists the backend tools with read-only annotations", async () => {
     const client = await connect();
     const { tools } = await client.listTools();

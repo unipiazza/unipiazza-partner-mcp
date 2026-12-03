@@ -9,6 +9,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { BackendError, callTool, getCatalog } from "../backend.js";
 import { SERVER_VERSION } from "../version.js";
+import { SERVER_INSTRUCTIONS } from "../instructions.js";
 
 export type CreateServerOptions = {
   // Partner API key of the caller (OAuth token mapping or PARTNER_API_KEY)
@@ -17,15 +18,12 @@ export type CreateServerOptions = {
   clientName?: string;
 };
 
-const INSTRUCTIONS =
-  "Dati del programma fedeltà Unipiazza dei locali del partner: clienti, visite, statistiche, campagne, automazioni, premi, e la guida d'uso di Unipiazza. Chiama list_shops per primo e passa shop_ids agli altri tool. Sola lettura.";
-
 export function createServer({ apiKey, clientName }: CreateServerOptions) {
   const server = new Server(
     { name: "unipiazza", title: "Unipiazza", version: SERVER_VERSION },
     {
       capabilities: { tools: {}, prompts: {} },
-      instructions: INSTRUCTIONS,
+      instructions: SERVER_INSTRUCTIONS,
     },
   );
 

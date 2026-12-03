@@ -99,12 +99,18 @@ export type BackendAuthPollResponse =
 
 // Login flow of the partner web app: init returns the page where the partner
 // authorizes, poll returns the API key once they did
+// client: name of the AI client (OAuth client_name), shown in the backend
+// Slack alert of new logins
 export async function initBackendAuthSession(
   returnTo?: string,
+  client?: string,
 ): Promise<BackendAuthInitResponse> {
   return request<BackendAuthInitResponse>("/api/partner/mcp/auth/init", {
     method: "POST",
-    body: JSON.stringify(returnTo ? { return_to: returnTo } : {}),
+    body: JSON.stringify({
+      ...(returnTo ? { return_to: returnTo } : {}),
+      ...(client ? { client } : {}),
+    }),
   });
 }
 

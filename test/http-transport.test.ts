@@ -25,7 +25,7 @@ vi.mock("../src/backend.js", () => ({
 // Any bearer token "valid-token" stands for the partner key "unp_key"
 vi.mock("../src/auth/oauth-provider.js", async () => {
   const { InvalidTokenError } = await import("@modelcontextprotocol/sdk/server/auth/errors.js");
-  return { UnipiazzaOAuthProvider: class {
+  return { MCP_SCOPE: "mcp", UnipiazzaOAuthProvider: class {
     clientsStore = { getClient: async () => undefined };
     async verifyAccessToken(token: string) {
       if (token !== "valid-token") throw new InvalidTokenError("Invalid access token");

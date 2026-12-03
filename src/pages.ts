@@ -62,7 +62,7 @@ ul.tools li p { margin: 4px 0 0; font-size: .92rem; }
 <pre>${mcpUrl}</pre>
 <ul>
 <li><strong>Claude</strong> (web, desktop, mobile): Impostazioni → Connettori → Aggiungi connettore personalizzato, incolla l'indirizzo e accedi con il tuo account Unipiazza.</li>
-<li><strong>ChatGPT</strong>: nelle impostazioni delle app aggiungi un connettore personalizzato con l'indirizzo sopra e autenticazione OAuth (serve un piano che consente i connettori personalizzati e, a seconda del piano, la modalità sviluppatore).</li>
+<li><strong>ChatGPT</strong> (web; piani Pro, Business, Enterprise, Edu): Plugins → <strong>+</strong> → <em>Add custom MCP server</em>, incolla l'indirizzo, scegli OAuth, poi <em>Create as a plugin</em> e installalo; in chat lo richiami con <code>@</code>. In Business ed Enterprise lo crea o lo pubblica un amministratore del workspace.</li>
 <li><strong>Claude Code</strong>: <code>claude mcp add --transport http unipiazza ${mcpUrl}</code>, poi <code>/mcp</code> per accedere.</li>
 <li><strong>Altri client MCP</strong> (Cursor, VS Code, opencode…): aggiungi un server MCP remoto con l'indirizzo sopra; l'accesso avviene via OAuth.</li>
 </ul>

@@ -67,6 +67,38 @@ describe("remote OAuth provider", () => {
     );
   });
 
+  it("always grants the mcp scope and forwards the client name to the backend", async () => {
+    initBackendAuthSessionMock.mockResolvedValue({
+      session_id: "backend-session",
+      auth_url: "https://partner.example.test/mcp-auth?session=backend-session",
+    });
+
+    const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
+    const { UnipiazzaOAuthProvider } = await import("../src/auth/oauth-provider.ts");
+    const store = new InMemoryOAuthStore();
+    const createPendingSpy = vi.spyOn(store, "createPendingAuthorization");
+    const provider = new UnipiazzaOAuthProvider(store, new URL("https://mcp.example.test"));
+
+    for (const scopes of [[], ["offline_access"]]) {
+      await provider.authorize(
+        {
+          client_id: "client-1",
+          client_name: "ChatGPT",
+          redirect_uris: [new URL("https://client.example.test/callback")],
+          token_endpoint_auth_method: "none",
+        },
+        { codeChallenge: "challenge", redirectUri: "https://client.example.test/callback", scopes },
+        { redirect() {} },
+      );
+      expect(createPendingSpy.mock.lastCall?.[0].scopes).toContain("mcp");
+    }
+
+    expect(initBackendAuthSessionMock).toHaveBeenCalledWith(
+      "https://mcp.example.test/oauth/authorize/complete/pending",
+      "ChatGPT",
+    );
+  });
+
   it("completes a pending authorization by turning the backend api key into an auth code", async () => {
     pollBackendAuthSessionMock.mockResolvedValue({
       status: "complete",

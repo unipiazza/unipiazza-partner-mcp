@@ -11,7 +11,7 @@ Gli strumenti e i prompt disponibili, sempre aggiornati, sono elencati su **[mcp
 L'accesso avviene via OAuth con lo stesso account del pannello partner: al primo utilizzo si apre la pagina di login di Unipiazza, si autorizza il collegamento e l'assistente vede solo i locali di quell'account.
 
 - **Claude** (web, desktop, mobile): Impostazioni → Connettori → Aggiungi connettore personalizzato → `https://mcp.unipiazza.it/mcp`.
-- **ChatGPT**: nelle impostazioni delle app aggiungi un connettore personalizzato con lo stesso indirizzo e autenticazione OAuth (serve un piano che consente i connettori personalizzati e, a seconda del piano, la modalità sviluppatore).
+- **ChatGPT** (web; piani Pro, Business, Enterprise, Edu): Plugins → **+** → *Add custom MCP server*, incolla l'indirizzo, scegli OAuth, poi *Create as a plugin* e installalo; in chat lo richiami con `@`. In Business ed Enterprise lo crea o lo pubblica un amministratore del workspace.
 - **Claude Code**:
   ```bash
   claude mcp add --transport http unipiazza https://mcp.unipiazza.it/mcp
@@ -21,13 +21,7 @@ L'accesso avviene via OAuth con lo stesso account del pannello partner: al primo
 
 ## Cosa può fare
 
-- Leggere clienti, visite, statistiche per periodo e per fascia oraria, compleanni, liste clienti.
-- Leggere campagne marketing e WhatsApp, destinatari, automazioni (Autopromo) e le loro metriche.
-- Leggere premi, Booster, abbonamenti, wallet e gift card.
-- Consultare la guida d'uso di Unipiazza e il calendario marketing.
-- Avviare i prompt suggeriti (per esempio "Com'è andata questa settimana?") nei client che supportano i prompt MCP.
-
-Si parte da `list_shops`: gli altri strumenti accettano `shop_ids`, e più locali si interrogano insieme solo se condividono la stessa catena gettoni.
+Legge clienti, visite e statistiche, campagne e automazioni, premi, Booster, abbonamenti, wallet e gift card, e consulta la guida d'uso di Unipiazza. Offre anche i prompt suggeriti dell'assistente (per esempio "Com'è andata questa settimana?") ai client che supportano i prompt MCP. L'elenco completo è su [mcp.unipiazza.it](https://mcp.unipiazza.it).
 
 ## Dati
 
@@ -46,10 +40,7 @@ client MCP ──OAuth──▶ mcp.unipiazza.it ──▶ api.unipiazza.it
                                             POST /api/partner/mcp/tools/:name  esecuzione con la chiave del partner
 ```
 
-- `tools/list` e `prompts/list` leggono il catalogo del backend (in cache per 5 minuti): un nuovo strumento del backend arriva ai client senza modificare questo repo.
-- `tools/call` inoltra gli argomenti al backend con la chiave del partner collegato e restituisce il risultato come JSON.
-- Il trasporto HTTP è *stateless*: nessuna sessione MCP, ogni richiesta è indipendente e un riavvio non disconnette i client.
-- Il server OAuth inoltra il login al flusso del pannello partner (`auth/init` → pagina `/mcp-auth` → `auth/poll`) e associa i propri token alla chiave partner ottenuta.
+Un nuovo strumento del backend arriva quindi ai client senza modificare questo repo (il catalogo resta in cache 5 minuti). Il trasporto HTTP non usa sessioni: un riavvio non disconnette i client. Il login OAuth passa dalla pagina `/mcp-auth` del pannello partner e ogni token corrisponde a una chiave partner.
 
 ## Sviluppo
 
@@ -69,9 +60,9 @@ npm run build
 npm run start:http      # http://localhost:3001, pagina pubblica su /
 ```
 
-Variabili principali: `PUBLIC_BASE_URL` (URL pubblico usato da OAuth, in produzione HTTPS), `ALLOWED_HOSTS` (host accettati), `TRUST_PROXY` (dietro Nginx o Cloudflare), `OAUTH_STORE=redis` con `REDIS_URL` per non perdere i login al riavvio. Dettagli su Redis in [docs/redis-oauth.md](docs/redis-oauth.md).
+Le variabili sono descritte in [.env.example](.env.example); per conservare i login tra i riavvii serve Redis, vedi [docs/redis-oauth.md](docs/redis-oauth.md).
 
-### Modalità stdio (sviluppo)
+### Modalità stdio
 
 Per i client che avviano un comando locale:
 

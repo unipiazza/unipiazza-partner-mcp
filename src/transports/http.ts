@@ -7,7 +7,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { createServer as createMcpServer } from "../core/server.js";
-import { UnipiazzaOAuthProvider } from "../auth/oauth-provider.js";
+import { MCP_SCOPE, UnipiazzaOAuthProvider } from "../auth/oauth-provider.js";
 import { getOAuthStore } from "../auth/store-factory.js";
 import { renderHomePage, ROBOTS_TXT } from "../pages.js";
 
@@ -15,7 +15,6 @@ const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || "127.0.0.1";
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL
   || `http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`;
-const REMOTE_MCP_SCOPE = "mcp";
 const RESOURCE_SERVER_URL = new URL("/mcp", PUBLIC_BASE_URL);
 const TRUST_PROXY = process.env.TRUST_PROXY;
 const DEFAULT_ALLOWED_HOSTS = [
@@ -82,7 +81,7 @@ async function requireRemoteBearerAuth(req: any, res: any, next: any) {
     const oauthProvider = await getOAuthProvider();
     return requireBearerAuth({
       verifier: oauthProvider,
-      requiredScopes: [REMOTE_MCP_SCOPE],
+      requiredScopes: [MCP_SCOPE],
       resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(
         RESOURCE_SERVER_URL,
       ),
@@ -194,7 +193,7 @@ export function createRemoteHttpApp() {
         baseUrl: new URL(PUBLIC_BASE_URL),
         resourceServerUrl: RESOURCE_SERVER_URL,
         resourceName: "Unipiazza",
-        scopesSupported: [REMOTE_MCP_SCOPE],
+        scopesSupported: [MCP_SCOPE, "offline_access"],
         serviceDocumentationUrl: new URL(PUBLIC_BASE_URL),
       })(req, res, next);
     } catch (error) {

@@ -19,6 +19,14 @@ import {
   RefreshTokenRecord,
 } from "./oauth-store.js";
 
+// Every token grants "mcp", the scope /mcp requires, whatever the client asked:
+// clients may send no scope at all or only offline_access (ChatGPT)
+export const MCP_SCOPE = "mcp";
+
+function withMcpScope(scopes?: string[]) {
+  return [...new Set([MCP_SCOPE, ...(scopes ?? [])])];
+}
+
 export class UnipiazzaOAuthProvider implements OAuthServerProvider {
   constructor(
     private readonly store: OAuthStore,
@@ -42,12 +50,15 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       `/oauth/authorize/complete/pending`,
       this.publicBaseUrl,
     );
-    const upstreamAuth = await initBackendAuthSession(returnToUrl.href);
+    const upstreamAuth = await initBackendAuthSession(
+      returnToUrl.href,
+      client.client_name,
+    );
     const pending = await this.store.createPendingAuthorization({
       clientId: client.client_id,
       redirectUri: params.redirectUri,
       state: params.state,
-      scopes: params.scopes ?? ["mcp"],
+      scopes: withMcpScope(params.scopes),
       resource: params.resource?.href,
       codeChallenge: params.codeChallenge,
       backendSessionId: upstreamAuth.session_id,
@@ -137,7 +148,7 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       throw new InvalidRequestError("resource does not match");
     }
 
-    const nextScopes = scopes && scopes.length > 0 ? scopes : record.scopes;
+    const nextScopes = withMcpScope(scopes && scopes.length > 0 ? scopes : record.scopes);
 
     const accessToken = await this.store.createAccessToken({
       clientId: record.clientId,

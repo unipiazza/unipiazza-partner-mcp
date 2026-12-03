@@ -9,6 +9,8 @@ A thin MCP gateway. Tools, prompts and access rules live in the backend (`unipia
 - `src/transports/http.ts`: stateless Streamable HTTP (`POST /mcp` only), OAuth routes, public home page `/`, `robots.txt`, `/health`.
 - `src/transports/stdio.ts`: stdio mode with `PARTNER_API_KEY`.
 - `src/auth/`: OAuth provider (maps OAuth tokens to the partner API key) and token stores (memory, Redis).
+  - Login: `/authorize` opens the partner app (`auth/init` with the declared client name, the host of the client `redirect_uri` and `bind: true`). After "Autorizza" the partner app redirects to `/oauth/authorize/complete/:id?completion=…`; the backend releases the key only with that one-time code, so a forwarded authorization link cannot be completed by whoever started it.
+  - Refresh tokens last 90 days and are renewed at every refresh, matching the backend expiry of unused partner keys.
 - `src/pages.ts`: public home page rendered from the live catalog.
 - `src/instructions.ts`: server instructions sent to clients on connect, the only domain text kept here (it is MCP specific). It names backend tools: keep `REFERENCED_TOOLS` in sync, the gateway logs `server_instructions_reference_missing_tools` when the catalog lost one. Essentials in the first 512 characters, at most 4096.
 - `src/setup.ts`: obtains `PARTNER_API_KEY` for stdio mode.

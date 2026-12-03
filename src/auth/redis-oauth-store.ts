@@ -7,6 +7,7 @@ import {
   OAuthStore,
   PendingAuthorizationRequest,
   RefreshTokenRecord,
+  renewedRefreshToken,
 } from "./oauth-store.js";
 
 const CLIENT_TTL_SECONDS = 365 * 24 * 60 * 60;
@@ -195,5 +196,16 @@ export class RedisOAuthStore implements OAuthStore {
     token: string,
   ): Promise<RefreshTokenRecord | undefined> {
     return readJson<RefreshTokenRecord>(this.client, keyFor("refresh_token", token));
+  }
+
+  async renewRefreshToken(record: RefreshTokenRecord): Promise<RefreshTokenRecord> {
+    const renewed = renewedRefreshToken(record);
+    await writeJson(
+      this.client,
+      keyFor("refresh_token", renewed.token),
+      renewed,
+      ttlSecondsFromExpiresAt(renewed.expiresAt),
+    );
+    return renewed;
   }
 }

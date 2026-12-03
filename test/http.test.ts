@@ -11,7 +11,8 @@ const {
   pollBackendAuthSessionMock: vi.fn(),
 }));
 
-vi.mock("../src/backend.js", () => ({
+vi.mock("../src/backend.js", async (importOriginal) => ({
+  BackendError: (await importOriginal<typeof import("../src/backend.ts")>()).BackendError,
   initBackendAuthSession: initBackendAuthSessionMock,
   pollBackendAuthSession: pollBackendAuthSessionMock,
   isApiKeyValid: isApiKeyValidMock,
@@ -70,7 +71,7 @@ describe("remote OAuth provider", () => {
     );
   });
 
-  it("always grants the mcp scope and forwards the client name to the backend", async () => {
+  it("always grants the mcp scope and tells the backend who asks and where the code goes", async () => {
     initBackendAuthSessionMock.mockResolvedValue({
       session_id: "backend-session",
       auth_url: "https://partner.example.test/mcp-auth?session=backend-session",
@@ -96,9 +97,20 @@ describe("remote OAuth provider", () => {
       expect(createPendingSpy.mock.lastCall?.[0].scopes).toContain("mcp");
     }
 
-    expect(initBackendAuthSessionMock).toHaveBeenCalledWith(
-      "https://mcp.example.test/oauth/authorize/complete/pending",
-      "ChatGPT",
+    expect(initBackendAuthSessionMock).toHaveBeenCalledWith({
+      returnTo: "https://mcp.example.test/oauth/authorize/complete/pending",
+      client: "ChatGPT",
+      redirectHost: "client.example.test",
+      bind: true,
+    });
+  });
+
+  it("shows the redirect destination as host, or scheme and host for app schemes", async () => {
+    const { redirectHostOf } = await import("../src/auth/oauth-provider.ts");
+    expect(redirectHostOf("https://claude.ai/api/mcp/auth_callback")).toBe("claude.ai");
+    expect(redirectHostOf("http://localhost:33418/callback")).toBe("localhost:33418");
+    expect(redirectHostOf("cursor://anysphere.cursor-retrieval/oauth/callback")).toBe(
+      "cursor://anysphere.cursor-retrieval",
     );
   });
 
@@ -129,12 +141,42 @@ describe("remote OAuth provider", () => {
       authUrl: "https://partner.example.test/mcp-auth?session=backend-session",
     });
 
-    const result = await provider.completePendingAuthorization(pending.id);
+    const result = await provider.completePendingAuthorization(pending.id, "code-1");
 
+    expect(pollBackendAuthSessionMock).toHaveBeenCalledWith("backend-session", "code-1");
     expect(result.status).toBe("complete");
     expect(result.redirectUrl).toContain("https://client.example.test/callback");
     expect(result.redirectUrl).toContain("code=");
     expect(result.redirectUrl).toContain("state=state-1");
+  });
+
+  it("does not complete an authorization from the link alone", async () => {
+    const { BackendError } = await import("../src/backend.ts");
+    const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
+    const { UnipiazzaOAuthProvider } = await import("../src/auth/oauth-provider.ts");
+    const store = new InMemoryOAuthStore();
+    const provider = new UnipiazzaOAuthProvider(store, new URL("https://mcp.example.test"));
+    const pending = await store.createPendingAuthorization({
+      clientId: "client-1",
+      redirectUri: "https://client.example.test/callback",
+      scopes: ["mcp"],
+      codeChallenge: "challenge",
+      backendSessionId: "backend-session",
+      authUrl: "https://partner.example.test/mcp-auth?session=backend-session",
+    });
+
+    // No completion code: the backend is not even asked
+    expect((await provider.completePendingAuthorization(pending.id)).status).toBe("error");
+    expect(pollBackendAuthSessionMock).not.toHaveBeenCalled();
+
+    // Wrong code, or the partner has not authorized yet
+    pollBackendAuthSessionMock.mockRejectedValueOnce(new BackendError(403, "Codice non valido"));
+    expect((await provider.completePendingAuthorization(pending.id, "guess")).status).toBe("error");
+    pollBackendAuthSessionMock.mockResolvedValueOnce({ status: "pending" });
+    expect((await provider.completePendingAuthorization(pending.id, "guess")).status).toBe("error");
+
+    // The pending request survives for the browser that has the right code
+    expect(await store.getPendingAuthorization(pending.id)).toBeDefined();
   });
 
   it("exchanges auth codes for opaque OAuth access tokens and verifies them", async () => {
@@ -222,6 +264,43 @@ describe("remote OAuth provider", () => {
     await expect(provider.exchangeRefreshToken(client, refresh.token)).rejects.toBeInstanceOf(
       InvalidGrantError,
     );
+  });
+
+  it("renews the refresh token at every refresh, so a client in use stays logged in", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const DAY = 24 * 60 * 60 * 1000;
+      const { InMemoryOAuthStore } = await import("../src/auth/oauth-store.ts");
+      const { UnipiazzaOAuthProvider } = await import("../src/auth/oauth-provider.ts");
+      const store = new InMemoryOAuthStore();
+      const provider = new UnipiazzaOAuthProvider(store, new URL("https://mcp.example.test"));
+      const refresh = await store.createRefreshToken({
+        clientId: "client-1",
+        scopes: ["mcp"],
+        apiKey: "unp_backend_key",
+      });
+      const client = {
+        client_id: "client-1",
+        redirect_uris: [new URL("https://client.example.test/callback")],
+        token_endpoint_auth_method: "none",
+      };
+      isApiKeyValidMock.mockResolvedValue(true);
+
+      // Used every 80 days: well past a fixed 90-day lifetime
+      for (let i = 0; i < 3; i++) {
+        vi.setSystemTime(Date.now() + 80 * DAY);
+        const tokens = await provider.exchangeRefreshToken(client, refresh.token);
+        expect(tokens.refresh_token).toBe(refresh.token);
+      }
+
+      // Unused for more than 90 days: gone
+      vi.setSystemTime(Date.now() + 91 * DAY);
+      await expect(provider.exchangeRefreshToken(client, refresh.token)).rejects.toBeInstanceOf(
+        InvalidGrantError,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns invalid_grant semantics for unknown refresh tokens", async () => {

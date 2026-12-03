@@ -55,27 +55,6 @@ function logError(message: string, error: any) {
   console.error(JSON.stringify({ level: "error", message, error: error?.message }));
 }
 
-function renderPendingCompletionPage(requestId: string) {
-  const completionUrl = `/oauth/authorize/complete/${requestId}`;
-
-  return `<!doctype html>
-<html lang="it">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Autorizzazione in corso</title>
-  </head>
-  <body>
-    <p>Autorizzazione in corso…</p>
-    <script>
-      window.setTimeout(function () {
-        window.location.replace(${JSON.stringify(completionUrl)});
-      }, 1200);
-    </script>
-  </body>
-</html>`;
-}
-
 async function requireRemoteBearerAuth(req: any, res: any, next: any) {
   try {
     const oauthProvider = await getOAuthProvider();
@@ -91,6 +70,18 @@ async function requireRemoteBearerAuth(req: any, res: any, next: any) {
   }
 }
 
+// Name of the OAuth client (client_name from its registration, e.g. "Claude"),
+// for the backend usage log. Self-declared: a label, never an authorization.
+async function oauthClientName(clientId: unknown) {
+  if (typeof clientId !== "string") return undefined;
+  try {
+    const client = await (await getOAuthProvider()).clientsStore.getClient(clientId);
+    return client?.client_name?.slice(0, 80) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Stateless Streamable HTTP: every POST gets its own server and transport, so
 // nothing is lost on restart and no session id is issued or checked. The tools
 // need no server-to-client stream, hence plain JSON responses.
@@ -103,7 +94,7 @@ async function handleMcpPost(req: any, res: any) {
 
   const server = createMcpServer({
     apiKey,
-    clientName: String(req.headers["user-agent"] || "").slice(0, 80) || undefined,
+    clientName: await oauthClientName(req.auth?.clientId),
   });
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
@@ -163,8 +154,11 @@ export function createRemoteHttpApp() {
   app.get("/oauth/authorize/complete/:requestId", async (req: any, res: any) => {
     try {
       const oauthProvider = await getOAuthProvider();
+      const completion =
+        typeof req.query.completion === "string" ? req.query.completion : undefined;
       const result = await oauthProvider.completePendingAuthorization(
         req.params.requestId,
+        completion,
       );
 
       if (result.status === "complete") {
@@ -172,12 +166,7 @@ export function createRemoteHttpApp() {
         return;
       }
 
-      if (result.status === "pending") {
-        res.status(200).type("html").send(renderPendingCompletionPage(req.params.requestId));
-        return;
-      }
-
-      res.status(400).send(result.message);
+      res.status(400).type("text").send(result.message);
     } catch (error: any) {
       logError("oauth_completion_failed", error);
       res.status(500).send("Errore durante l'autorizzazione.");

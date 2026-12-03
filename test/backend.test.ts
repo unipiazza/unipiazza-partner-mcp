@@ -59,6 +59,18 @@ describe("backend client", () => {
     expect(error.message).toBe("Specifica shop_ids");
   });
 
+  it("gives up on a backend that does not answer within 30 seconds", async () => {
+    fetchMock.mockRejectedValue(new DOMException("The operation timed out.", "TimeoutError"));
+
+    const error = await callTool("unp_key", "get_stats", {}).catch((e) => e);
+
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(error).toBeInstanceOf(BackendError);
+    expect(error.status).toBe(504);
+    // A slow backend is not a revoked key
+    expect(await isApiKeyValid("unp_key")).toBe(true);
+  });
+
   it("treats only 401 and 403 as an invalid partner key", async () => {
     fetchMock.mockImplementation(async () => jsonResponse(200, { valid: true }));
     expect(await isApiKeyValid("unp_key")).toBe(true);

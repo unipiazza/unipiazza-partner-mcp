@@ -19,7 +19,7 @@ Chiavi salvate, con la loro durata:
 | `mcp_oauth:pending:*` (login in corso) | 10 minuti |
 | `mcp_oauth:auth_code:*` | 2 minuti |
 | `mcp_oauth:access_token:*` | 1 ora |
-| `mcp_oauth:refresh_token:*` | 30 giorni |
+| `mcp_oauth:refresh_token:*` | 90 giorni, rinnovati a ogni refresh |
 
 Requisiti minimi:
 

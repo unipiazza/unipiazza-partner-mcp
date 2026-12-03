@@ -27,7 +27,10 @@ vi.mock("../src/backend.js", () => ({
 vi.mock("../src/auth/oauth-provider.js", async () => {
   const { InvalidTokenError } = await import("@modelcontextprotocol/sdk/server/auth/errors.js");
   return { MCP_SCOPE: "mcp", UnipiazzaOAuthProvider: class {
-    clientsStore = { getClient: async () => undefined };
+    clientsStore = {
+      getClient: async (clientId: string) =>
+        clientId === "client-1" ? { client_id: clientId, client_name: "Claude" } : undefined,
+    };
     async verifyAccessToken(token: string) {
       if (token !== "valid-token") throw new InvalidTokenError("Invalid access token");
       return {
@@ -83,7 +86,8 @@ describe("remote HTTP transport", () => {
 
     const result = await client.callTool({ name: "get_stats", arguments: {} });
     expect(result.content).toEqual([{ type: "text", text: '{"visits":3}' }]);
-    expect(callToolMock).toHaveBeenCalledWith("unp_key", "get_stats", {}, expect.any(String));
+    // The name the OAuth client registered with, not the User-Agent
+    expect(callToolMock).toHaveBeenCalledWith("unp_key", "get_stats", {}, "Claude");
     expect(transport.sessionId).toBeUndefined();
 
     await client.close();

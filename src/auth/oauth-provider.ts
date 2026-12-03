@@ -10,6 +10,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
+  BackendError,
   initBackendAuthSession,
   isApiKeyValid,
   pollBackendAuthSession,
@@ -26,6 +27,16 @@ export const MCP_SCOPE = "mcp";
 
 function withMcpScope(scopes?: string[]) {
   return [...new Set([MCP_SCOPE, ...(scopes ?? [])])];
+}
+
+// What the authorization page shows as the destination of the data: the host
+// for web redirects (claude.ai, localhost:33418), scheme and host for app
+// schemes (cursor://anysphere.cursor-retrieval)
+export function redirectHostOf(redirectUri: string) {
+  const url = new URL(redirectUri);
+  return url.protocol === "https:" || url.protocol === "http:"
+    ? url.host
+    : `${url.protocol}//${url.host}`;
 }
 
 export class UnipiazzaOAuthProvider implements OAuthServerProvider {
@@ -51,10 +62,12 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
       `/oauth/authorize/complete/pending`,
       this.publicBaseUrl,
     );
-    const upstreamAuth = await initBackendAuthSession(
-      returnToUrl.href,
-      client.client_name,
-    );
+    const upstreamAuth = await initBackendAuthSession({
+      returnTo: returnToUrl.href,
+      client: client.client_name,
+      redirectHost: redirectHostOf(params.redirectUri),
+      bind: true,
+    });
     const pending = await this.store.createPendingAuthorization({
       clientId: client.client_id,
       redirectUri: params.redirectUri,
@@ -156,6 +169,8 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
     }
 
     const nextScopes = withMcpScope(scopes && scopes.length > 0 ? scopes : record.scopes);
+    // Sliding expiry: a client in use never has to log in again
+    await this.store.renewRefreshToken(record);
 
     const accessToken = await this.store.createAccessToken({
       clientId: record.clientId,
@@ -185,18 +200,29 @@ export class UnipiazzaOAuthProvider implements OAuthServerProvider {
     return this.toAuthInfo(accessToken);
   }
 
-  async completePendingAuthorization(requestId: string) {
+  // Reached through the redirect of the partner app after "Autorizza", with the
+  // completion code the backend gave only to the browser that authorized: the
+  // link alone (session and request id) does not finish the login
+  async completePendingAuthorization(requestId: string, completion?: string) {
     const pending = await this.store.getPendingAuthorization(requestId);
     if (!pending) {
-      return { status: "error" as const, message: "Authorization session expired." };
+      return { status: "error" as const, message: "Sessione di autorizzazione scaduta: riavvia il collegamento dal tuo assistente." };
+    }
+    if (!completion) {
+      return { status: "error" as const, message: "Autorizzazione non completata: conferma dalla pagina Unipiazza." };
     }
 
-    const poll = await pollBackendAuthSession(pending.backendSessionId);
+    let poll;
+    try {
+      poll = await pollBackendAuthSession(pending.backendSessionId, completion);
+    } catch (error) {
+      if (error instanceof BackendError && (error.status === 403 || error.status === 404)) {
+        return { status: "error" as const, message: "Autorizzazione non valida o scaduta: riavvia il collegamento dal tuo assistente." };
+      }
+      throw error;
+    }
     if (poll.status === "pending") {
-      return {
-        status: "pending" as const,
-        authUrl: pending.authUrl,
-      };
+      return { status: "error" as const, message: "Autorizzazione non completata: conferma dalla pagina Unipiazza." };
     }
 
     const authCode = await this.store.createAuthorizationCode({

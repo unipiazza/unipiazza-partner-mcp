@@ -5,6 +5,8 @@ import { warnOnMissingTools } from "./instructions.js";
 
 const API_BASE_URL = process.env.API_BASE_URL || "https://api.unipiazza.it";
 const CATALOG_TTL_MS = 5 * 60 * 1000;
+// A stuck backend must not hold MCP requests open indefinitely
+const REQUEST_TIMEOUT_MS = 30 * 1000;
 
 export type CatalogTool = {
   name: string;
@@ -38,10 +40,19 @@ export class BackendError extends Error {
 let cachedCatalog: { value: Catalog; expiresAt: number } | undefined;
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(new URL(path, API_BASE_URL), {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(new URL(path, API_BASE_URL), {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init.headers },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new BackendError(504, "Unipiazza non ha risposto in tempo, riprova tra poco.");
+    }
+    throw error;
+  }
   const body = await response.json().catch(() => undefined);
 
   if (!response.ok) {
@@ -114,27 +125,42 @@ export type BackendAuthPollResponse =
   | { status: "pending" }
   | { status: "complete"; api_key: string };
 
+export type BackendAuthInitOptions = {
+  // Page of this server the partner app opens after "Autorizza"
+  returnTo?: string;
+  // Name the OAuth client declared (client_name): shown on the authorization
+  // page and in the Slack alert of new logins, never trusted
+  client?: string;
+  // Where the OAuth code goes (host of the client redirect_uri), shown on the
+  // authorization page
+  redirectHost?: string;
+  // The key is released only with the completion code that the partner app
+  // appends to returnTo, see completePendingAuthorization()
+  bind?: boolean;
+};
+
 // Login flow of the partner web app: init returns the page where the partner
 // authorizes, poll returns the API key once they did
-// client: name of the AI client (OAuth client_name), shown in the backend
-// Slack alert of new logins
 export async function initBackendAuthSession(
-  returnTo?: string,
-  client?: string,
+  { returnTo, client, redirectHost, bind }: BackendAuthInitOptions = {},
 ): Promise<BackendAuthInitResponse> {
   return request<BackendAuthInitResponse>("/api/partner/mcp/auth/init", {
     method: "POST",
     body: JSON.stringify({
       ...(returnTo ? { return_to: returnTo } : {}),
       ...(client ? { client } : {}),
+      ...(redirectHost ? { redirect_host: redirectHost } : {}),
+      ...(bind ? { bind: true } : {}),
     }),
   });
 }
 
 export async function pollBackendAuthSession(
   sessionId: string,
+  completion?: string,
 ): Promise<BackendAuthPollResponse> {
+  const query = completion ? `?completion=${encodeURIComponent(completion)}` : "";
   return request<BackendAuthPollResponse>(
-    `/api/partner/mcp/auth/poll/${encodeURIComponent(sessionId)}`,
+    `/api/partner/mcp/auth/poll/${encodeURIComponent(sessionId)}${query}`,
   );
 }

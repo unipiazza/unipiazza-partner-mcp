@@ -12,6 +12,11 @@ L'accesso avviene via OAuth con lo stesso account del pannello partner: al primo
 
 - **Claude** (web, desktop, mobile): Impostazioni → Connettori → Aggiungi connettore personalizzato → `https://mcp.unipiazza.it/mcp`.
 - **ChatGPT** (web; piani Pro, Business, Enterprise, Edu): Plugins → **+** → *Add custom MCP server*, incolla l'indirizzo, scegli OAuth, poi *Create as a plugin* e installalo; in chat lo richiami con `@`. In Business ed Enterprise lo crea o lo pubblica un amministratore del workspace.
+- **Codex** (app ChatGPT desktop e CLI, anche con piano Plus): nell'app Plugin → MCP → Aggiungi, tipo *HTTP*, URL sopra, lascia vuoto il token; da terminale:
+  ```bash
+  codex mcp add unipiazza --url https://mcp.unipiazza.it/mcp
+  codex mcp login unipiazza
+  ```
 - **Claude Code**:
   ```bash
   claude mcp add --transport http unipiazza https://mcp.unipiazza.it/mcp
